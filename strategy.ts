@@ -24,12 +24,14 @@ export interface Params {
   staleSlots: number; // exit a position that has not reached t1 after this long
   scoutTarget: number; // guardrail round trips to complete
   reenter: boolean; // allow a fresh entry on a curve we already rode, when it qualifies again
+  stallSlots: number; // exit a position (before t1) whose reserve has made no new high for this long
+  t2Frac: number; // share of the remaining tokens sold at t2; the rest rides the trailing stop or completion
 }
 
 export const DEFAULT_PARAMS: Params = {
-  armLo: 30, armHi: 40, addMax: 46, winSlots: 90, minBuyers: 25, minFlow: 0.55, minVel: 20, maxTop1: 0.25, bundleRq: 20,
-  sizeFrac: 0.8, sizeCap: 10, t1: 70, t1Frac: 0.5, t2: 82, stopFrac: 0.15, trailFrac: 0.3, preTrail: 1, dumpSol: 12,
-  staleSlots: 300, scoutTarget: 26, reenter: false,
+  armLo: 30, armHi: 40, addMax: 46, winSlots: 90, minBuyers: 20, minFlow: 0.55, minVel: 15, maxTop1: 0.25, bundleRq: 20,
+  sizeFrac: 0.8, sizeCap: 10, t1: 70, t1Frac: 0.5, t2: 78, stopFrac: 0.15, trailFrac: 0.3, preTrail: 1, dumpSol: 12,
+  staleSlots: 300, scoutTarget: 26, reenter: true, stallSlots: 180, t2Frac: 0.5,
 };
 
 const LAMPORTS = 1e9;
@@ -42,6 +44,8 @@ interface Feat { created: number | null; early: number; rq: number; buyers: Set<
 interface Pos {
   kind: 'run' | 'scout'; target: number; sent: number; entryRq: number; peak: number; start: number;
   bought: number; inFlight: number; t1Done: boolean; exit: boolean; lastRq: number;
+  peakSlot: number | null; // slot of the latest reserve high, set on the first look after entry
+  t2Done: boolean;
 }
 const lam = (sol: number) => BigInt(Math.max(0, Math.floor(sol * LAMPORTS)));
 const sol = (l: bigint) => Number(l) / LAMPORTS;
@@ -149,17 +153,28 @@ export function createStrategy(params: Partial<Params> = {}) {
       const rq = feats.get(mint)?.rq ?? sol(c.rq); // market reserve, without our own paper impact
       const drop = ps.lastRq - rq;
       ps.lastRq = rq;
-      if (rq > ps.peak) ps.peak = rq;
+      if (rq > ps.peak || ps.peakSlot === null) {
+        if (rq > ps.peak) ps.peak = rq;
+        ps.peakSlot = slot;
+      }
       if (ps.inFlight > 0 && ps.exit) continue;
       if (ps.kind === 'scout') {
         if (slot - ps.start >= SCOUT_HOLD) ps.exit = true;
       } else {
-        if (rq >= p.t2) ps.exit = true;
+        if (rq >= p.t2 && !ps.t2Done && p.t2Frac < 1 && ps.inFlight === 0) {
+          ps.t2Done = true;
+          ps.t1Done = true;
+          const t = (h.token_amount * BigInt(Math.round(p.t2Frac * 1000))) / 1000n;
+          if (t > 0n) place(out, mint, 'sell', t, 10_000, 0);
+          continue;
+        }
+        if (rq >= p.t2 && p.t2Frac >= 1) ps.exit = true;
         else if (rq <= ps.entryRq * (1 - p.stopFrac)) ps.exit = true;
         else if (ps.t1Done && rq <= ps.peak * (1 - p.trailFrac)) ps.exit = true;
         else if (!ps.t1Done && rq <= ps.peak * (1 - p.preTrail)) ps.exit = true;
         else if (drop >= p.dumpSol) ps.exit = true;
         else if (!ps.t1Done && slot - ps.start >= p.staleSlots) ps.exit = true;
+        else if (!ps.t1Done && slot - ps.peakSlot! >= p.stallSlots) ps.exit = true;
         else if (!ps.t1Done && rq >= p.t1 && ps.inFlight === 0) {
           ps.t1Done = true;
           const t = (h.token_amount * BigInt(Math.round(p.t1Frac * 1000))) / 1000n;
@@ -199,12 +214,12 @@ export function createStrategy(params: Partial<Params> = {}) {
       if (qualifies(f, rq, slot, p) && free >= 1) {
         const target = Math.min(p.sizeFrac * equity, p.sizeCap);
         const first = Math.min(cap, target, free);
-        book.set(e.mint, { kind: 'run', target, sent: first, entryRq: rq, peak: rq, start: slot, bought: 0, inFlight: 0, t1Done: false, exit: false, lastRq: rq });
+        book.set(e.mint, { kind: 'run', target, sent: first, entryRq: rq, peak: rq, start: slot, bought: 0, inFlight: 0, t1Done: false, exit: false, lastRq: rq, peakSlot: null, t2Done: false });
         free -= first + tx; committed++;
         place(out, e.mint, 'buy', lam(first), 1500, first);
       } else if (roundTrips + scouts < p.scoutTarget && scouts < 2 && committed <= 2 && free >= 1 &&
         f.created !== null && rq >= 2 && rq <= 20 && f.buyers.size >= 5 && cap >= SCOUT_SOL) {
-        book.set(e.mint, { kind: 'scout', target: SCOUT_SOL, sent: SCOUT_SOL, entryRq: rq, peak: rq, start: slot, bought: 0, inFlight: 0, t1Done: false, exit: false, lastRq: rq });
+        book.set(e.mint, { kind: 'scout', target: SCOUT_SOL, sent: SCOUT_SOL, entryRq: rq, peak: rq, start: slot, bought: 0, inFlight: 0, t1Done: false, exit: false, lastRq: rq, peakSlot: null, t2Done: false });
         free -= SCOUT_SOL + tx; committed++; scouts++;
         place(out, e.mint, 'buy', lam(SCOUT_SOL), 3000, SCOUT_SOL);
       }

@@ -12,15 +12,16 @@ Entry for [Pump.fun 6H Paper Sprint (Dec 14)](https://make.fun/bounties/u-bryanp
 
 A run rider on pump.fun bonding curves. Every signal comes from the TradeEvents streamed so far.
 
-- **Arm**: the curve's real SOL reserve is between 30 and 40 SOL and it gained at least 20 SOL over the last 90 slots.
-  It must have at least 25 distinct buyers and at least 55% buy share of SOL volume over that window. No wallet may
+- **Arm**: the curve's real SOL reserve is between 30 and 40 SOL and it gained at least 15 SOL over the last 90 slots.
+  It must have at least 20 distinct buyers and at least 55% buy share of SOL volume over that window. No wallet may
   hold more than 25% of the reserve on net. Launches that reached 20 SOL within 2 slots of creation count as bundled
-  and are skipped.
+  and are skipped. A curve we already exited may be entered again when it qualifies again.
 - **Build**: buy each batch up to the size cap (1% of reserve) until the position reaches 80% of equity (at most
   10 SOL). Stop adding above 46 SOL of reserve.
-- **Exit**: sell half at 70 SOL reserve and the rest at 82. Exit everything if the reserve falls 15% below the entry
-  reserve, if it falls 30% from its peak after the first sale, or if the curve has not reached 70 within 300 slots.
-  Thresholds use the market reserve without our own paper impact. A curve that completes is closed by the harness.
+- **Exit**: sell half at 70 SOL reserve and half of the rest at 78. The last quarter rides until a 30% fall from its
+  peak or the curve's completion. Before the first sale, exit everything if the reserve falls 15% below the entry
+  reserve, makes no new high for 180 slots (stall), or has not reached 70 within 300 slots. Thresholds use the
+  market reserve without our own paper impact. A curve that completes is closed by the harness.
 - **Guardrail scouts**: while fewer than 26 round trips are done and at most 2 positions are open, buy 0.012 SOL of a
   young curve (2-20 SOL reserve) and sell it 20 slots later. That costs about 0.0005 SOL per round trip.
 
@@ -28,32 +29,37 @@ A run rider on pump.fun bonding curves. Every signal comes from the TradeEvents 
 
 | check | result |
 |---|---|
-| grade-local dev | **+50.96 SOL**, max DD 38.6%, 44 round trips, 426 fills, reproduced byte for byte |
-| local sim (same params) | +50.40 SOL, DD 39.1% |
-| top 3 coins | 60% of gains; without them +13.93 SOL |
-| halves (fresh 10 SOL each) | first 12h +4.16, second 12h +47.22 |
-| 6h folds standalone, fresh 10 SOL | -0.02 / +4.17 / +16.33 / +28.85 (mean 12.33, median 10.25) |
-| fold DD / round trips | 0.2% / 23.3% / 45.5% / 24.4%; 26 / 27 / 36 / 33 |
-| stress 20 (block surrogates) | median **-7.35**, p10 -9.19, p90 +12.14 SOL; 13 of 20 lost; dev above all 20 |
-| at 2x fees | +46.96 SOL |
+| grade-local dev | **+69.28 SOL**, max DD 26.1%, 52 round trips, 617 fills, reproduced byte for byte |
+| local sim (same params) | +68.60 SOL, DD 26.2% |
+| top 3 coins | 47% of gains; without them +30.82 SOL |
+| halves (fresh 10 SOL each) | first 12h +9.97, second 12h +58.84 |
+| 6h folds standalone, fresh 10 SOL | +7.96 / +1.31 / +28.65 / +31.07 (mean 17.25, median 18.3) |
+| fold DD / round trips | 14.4% / 34.7% / 23.2% / 23.0%; 29 / 29 / 37 / 33 |
+| stress 20 (block surrogates) | median **-7.18**, p10 -9.18, p90 +12.80 SOL; 11 of 20 lost (9 near -9); dev above all 20 |
+| at 2x fees | +62.70 SOL |
 
-Sensitivity, one key at a time at x0.7 / x0.85 / x1.15 / x1.3 (24h sim, base 50.4):
-armLo 44.1/43.5/46.7/24.8, minVel 53.8/53.5/50.4/42.6, minBuyers 51.0/49.9/42.3/39.7, winSlots 47.1/42.4/43.4/48.1,
-stopFrac 44.1/54.5/50.0/48.8, t1 35.6/42.9/42.0/42.0, t2 32.8/45.6/51.2/51.2, staleSlots 42.5/48.5/47.9/45.1,
-sizeFrac 48.6/49.8/50.8/51.1, minFlow 50.4/50.4/40.5/39.5, maxTop1 35.4/50.3/50.3/50.3.
+Sensitivity, one key at a time at x0.7 / x0.85 / x1.15 / x1.3 (24h sim, base 68.6):
+armLo 45.3/60.3/51.4/26.9, minVel 63.2/62.2/67.9/60.6, minBuyers 68.6/68.6/67.4/65.7, winSlots 62.2/64.2/64.4/64.4,
+stopFrac 54.5/59.6/65.9/64.1, t1 47.0/60.7/62.4/62.4, t2 55.5/66.8/68.0/68.0, staleSlots 52.6/61.4/67.5/63.0,
+sizeFrac 66.4/67.9/69.2/69.3, minFlow 68.6/68.6/56.1/38.8, maxTop1 52.1/65.6/68.5/68.5.
+At ±15%, every key including stallSlots (153: 69.1, 207: 61.1) stays at or above 51.4.
+
+The previous version (no stall exit, sell everything at 82, no re-entry, stricter gates) graded +50.96 with stress
+median -7.35 (13 of 20 lost).
 
 ## Risks
 
-- All the profit comes from curves that run to 70+ SOL. The first two 6h folds held none the filter caught, and they
-  made about 0 and +4. A fresh 6h window gets about 1.5 completing curves at the dev rate, so outcomes vary widely.
-- Thresholds were tuned on the same 24h sample. The 300-slot stale exit is a local peak: 200 slots gives 41.2 and
-  400 gives 45.4.
+- All the profit comes from curves that run to 70+ SOL. Fold 2 made +1.3 with 34.7% DD. A fresh 6h window gets about
+  1.5 completing curves at the dev rate, so outcomes vary widely.
+- Thresholds were tuned on the same 24h sample, with no held-out window. armLo x1.3, t1 x0.7 and minFlow x1.3 fall
+  to 27-47.
+- In 9 of 20 stress copies the bot loses about 9 SOL, roughly 90% of capital. When the window holds no runners,
+  repeated near-full-size stops wipe out the account.
 - Positions take up to 20% of a 40-SOL curve, so our own impact on the exits is large.
 
 ## Verdict
 
-**NO-SUBMIT.** Dev scores +50.96 SOL, which beats the 45.82 boundary by about 5 SOL. That is short of the 55+ margin
-the brief requires. The 6h standalone folds (median +10.25) are carried by the two late folds. The stress median is
--7.35 with 13 of 20 losing, so the dev score depends on this window's handful of runners. The bot is clean and meets
-the guardrails (44 round trips, DD 38.6%), but there is no credible case that it beats the rank-10 boundary on a fresh
-6h window.
+**NO-SUBMIT (borderline).** The dev and fold gates now pass. Dev is +69.28 against 45.82, a +23 margin. The 6h
+standalone folds average +17.25 (vs 12.33 before), every fold is positive, and the ±15% neighbours stay at or above
+51.4. The stress gate fails. The median is -7.18 and 9 of 20 copies lose about 9 SOL. The score still depends on this
+window's runners, and a quiet 6h window is likely to end near -9.
